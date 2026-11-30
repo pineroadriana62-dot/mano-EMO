@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 
 const HandScene = lazy(() => import("./HandScene.jsx"));
 const AnatomyScene = lazy(() => import("./AnatomyScene.jsx"));
@@ -7,7 +7,8 @@ const TABS = [
   { id: "position", index: "01", label: "Posición de seguridad", icon: "◉" },
   { id: "anatomy", index: "02", label: "Mapa anatómico", icon: "⌖" },
   { id: "assessment", index: "03", label: "Evaluación", icon: "✳" },
-  { id: "resources", index: "04", label: "Recursos", icon: "↗" },
+  { id: "cases", index: "04", label: "Casos Clínicos", icon: "✦" },
+  { id: "resources", index: "05", label: "Recursos", icon: "↗" },
 ];
 
 const DEFAULT_POSE = {
@@ -147,6 +148,109 @@ const QUIZ = [
   },
 ];
 
+const CASE_LEVELS = [
+  {
+    id: 1,
+    title: "Básico",
+    difficulty: "Más fácil",
+    cases: [
+      {
+        question: "Una persona nota parestesias en pulgar, índice, medio y mitad radial del anular, pero conserva la sensibilidad de la eminencia tenar. ¿Qué explicación anatómica encaja mejor?",
+        options: ["Compresión del nervio mediano en el túnel; el ramo cutáneo palmar nace proximalmente", "Lesión del nervio cubital dentro del túnel carpiano", "Compresión de la rama superficial radial bajo el retináculo flexor", "Afectación sensitiva aislada de la rama motora recurrente"],
+        answer: 0,
+        explanation: "El nervio mediano lleva sensibilidad de esos dedos dentro del túnel carpiano. El ramo cutáneo palmar se origina proximal al túnel, por lo que la sensibilidad de la eminencia tenar suele preservarse.",
+      },
+      {
+        question: "Un paciente refiere dolor sobre la apófisis estiloides del radio al incluir el pulgar en el puño y desviar la muñeca hacia cubital. ¿Qué estructura y prueba relacionas?",
+        options: ["Túnel carpiano y signo de Phalen", "Primer compartimento dorsal y maniobra de Finkelstein", "Canal de Guyon y signo de Tinel", "Ligamentos colaterales MCF y posición intrínseco plus"],
+        answer: 1,
+        explanation: "La maniobra de Finkelstein puede reproducir dolor sobre el primer compartimento dorsal, a nivel de la estiloides radial, donde pasan el abductor largo y el extensor corto del pulgar.",
+      },
+      {
+        question: "Al colocar una mano en posición de seguridad, ¿qué combinación articular debes reconocer?",
+        options: ["Muñeca flexionada, MCF extendidas e IF flexionadas", "Muñeca en extensión de 20–30°, MCF en flexión de 70–90° e IF extendidas", "Muñeca neutra, todas las articulaciones flexionadas y pulgar aducido", "Muñeca en extensión, MCF extendidas e IF flexionadas"],
+        answer: 1,
+        explanation: "La posición intrínseco plus combina muñeca en 20–30° de extensión, MCF en 70–90° de flexión e IF extendidas. El pulgar se mantiene en abducción palmar para preservar el primer espacio interdigital.",
+      },
+    ],
+  },
+  {
+    id: 2,
+    title: "Intermedio",
+    difficulty: "Relaciona estructuras",
+    cases: [
+      {
+        question: "En un esquema del túnel carpiano, ¿qué contenido acompaña al nervio mediano bajo el retináculo flexor?",
+        options: ["Nueve tendones flexores", "Dos tendones extensores del pulgar", "Los tendones extensores de todos los dedos", "Solo el tendón del flexor largo del pulgar"],
+        answer: 0,
+        explanation: "El túnel carpiano está delimitado por el arco carpiano y el retináculo flexor, y contiene el nervio mediano junto con nueve tendones flexores.",
+      },
+      {
+        question: "Durante la inmovilización, ¿por qué se flexionan las MCF a 70–90° y se mantienen extendidas las IF?",
+        options: ["Para relajar los ligamentos colaterales MCF y acortar la placa volar", "Para mantener tensos los ligamentos colaterales MCF y desplegar la placa volar y los ligamentos rienda en extensión de IF", "Para comprimir el túnel carpiano y estabilizar el pulgar", "Para limitar la extensión de muñeca y cerrar el primer espacio interdigital"],
+        answer: 1,
+        explanation: "La flexión MCF mantiene tensos los ligamentos colaterales. La extensión de IF despliega la placa volar y los ligamentos rienda; esta postura ayuda a prevenir acortamiento y contracturas.",
+      },
+      {
+        question: "En una tenosinovitis de De Quervain, ¿qué tendones y variación anatómica debes buscar en el primer compartimento dorsal?",
+        options: ["APL y EPB; puede existir un tabique fibroso entre ellos", "Flexor largo del pulgar y flexor superficial; siempre comparten el túnel carpiano", "Extensor común y extensor del índice; el retináculo flexor los separa", "APL y extensor largo del pulgar; el nervio mediano forma el tabique"],
+        answer: 0,
+        explanation: "El abductor largo (APL) y el extensor corto (EPB) del pulgar atraviesan el primer compartimento dorsal. Un tabique fibroso puede separarlos y el engrosamiento fibroso/degenerativo de la vaina puede dificultar su deslizamiento.",
+      },
+    ],
+  },
+  {
+    id: 3,
+    title: "Avanzado",
+    difficulty: "Integra la clínica",
+    cases: [
+      {
+        question: "La presión aumenta dentro del túnel carpiano. ¿Qué secuencia describe mejor el efecto sobre el nervio mediano?",
+        options: ["Isquemia y desmielinización; en casos avanzados puede aparecer daño axonal", "Engrosamiento del tendón APL y lesión directa del nervio radial", "Acortamiento primario de los ligamentos colaterales MCF", "Despliegue de la placa volar y apertura del túnel"],
+        answer: 0,
+        explanation: "El aumento de presión intratúnel puede comprometer la irrigación del nervio mediano y producir isquemia y desmielinización; la compresión avanzada puede causar daño axonal.",
+      },
+      {
+        question: "Al explorar un cuadro compatible con túnel carpiano, ¿qué combinación de signos de provocación corresponde al seminario?",
+        options: ["Finkelstein y desviación cubital", "Tinel por percusión sobre el túnel y Phalen con flexión sostenida de muñecas", "Extensión de IF y abducción palmar del pulgar", "Flexión MCF y palpación de la estiloides radial"],
+        answer: 1,
+        explanation: "Tinel consiste en la percusión sobre el túnel carpiano que puede provocar parestesias en territorio mediano. Phalen utiliza la flexión sostenida de las muñecas para reproducir los síntomas.",
+      },
+      {
+        question: "Una compresión del mediano afecta la oposición del pulgar, pero la sensibilidad de la eminencia tenar se conserva. ¿Qué ramas ayudan a explicar este hallazgo?",
+        options: ["La rama motora recurrente puede afectarse; el ramo cutáneo palmar nace antes del túnel", "La rama superficial radial lleva la sensibilidad tenar y la rama motora recurrente flexiona la muñeca", "Ambas ramas atraviesan el túnel junto con los nueve tendones", "El ramo cutáneo palmar es motor y la rama recurrente es sensitiva"],
+        answer: 0,
+        explanation: "La rama motora recurrente del mediano se relaciona con la función motora tenar. La sensibilidad de la eminencia tenar suele preservarse porque el ramo cutáneo palmar se desprende proximal al túnel.",
+      },
+    ],
+  },
+  {
+    id: 4,
+    title: "Experto",
+    difficulty: "Más difícil",
+    cases: [
+      {
+        question: "El dolor sobre la estiloides radial aparece con el deslizamiento del pulgar. ¿Qué conjunto integra correctamente anatomía, variante y estructura superficial cercana?",
+        options: ["APL y EPB en el primer compartimento, posible tabique fibroso y rama superficial del nervio radial próxima", "Nervio mediano y nueve flexores bajo el retináculo flexor, con rama motora recurrente superficial", "Flexores superficial y profundo en la estiloides, separados por la placa volar", "Extensores del pulgar en el túnel carpiano, junto al ramo cutáneo palmar"],
+        answer: 0,
+        explanation: "De Quervain compromete el primer compartimento dorsal sobre la estiloides radial, que contiene APL y EPB y puede presentar un tabique fibroso. La rama superficial del nervio radial cruza superficialmente la región.",
+      },
+      {
+        question: "Tras mantener una mano inmovilizada en una postura inadecuada, se busca limitar rigidez y conservar el primer espacio interdigital. ¿Qué postura reúne los objetivos biomecánicos descritos?",
+        options: ["Muñeca 20–30° extendida, MCF 70–90° flexionadas, IF extendidas y pulgar en abducción palmar", "Muñeca flexionada, MCF e IF extendidas y pulgar aducido", "Muñeca neutra, MCF extendidas, IF flexionadas y pulgar cerrado", "Muñeca extendida al máximo, MCF flexionadas e IF también flexionadas"],
+        answer: 0,
+        explanation: "La posición de seguridad mantiene la muñeca en 20–30° de extensión, las MCF en 70–90° de flexión y las IF extendidas. La flexión MCF tensa los ligamentos colaterales; la extensión IF despliega la placa volar y los ligamentos rienda. La abducción palmar preserva el primer espacio y ayuda a prevenir acortamiento y contracturas.",
+      },
+      {
+        question: "Un paciente presenta parestesias en territorio mediano, tenar sensitivo preservado y debilidad de musculatura tenar. ¿Qué interpretación integra mejor el trayecto y las ramas?",
+        options: ["Compresión del mediano bajo el retináculo flexor; ramo cutáneo palmar proximal al túnel y posible compromiso de la rama motora recurrente", "Lesión aislada de la rama superficial radial en el primer compartimento dorsal", "Compresión del nervio cubital junto a nueve tendones extensores", "Tenosinovitis APL/EPB que explica por sí sola el territorio sensitivo y la debilidad tenar"],
+        answer: 0,
+        explanation: "El patrón sensitivo corresponde al mediano comprimido bajo el retináculo flexor en el túnel carpiano. La sensibilidad tenar suele conservarse por el origen proximal del ramo cutáneo palmar, mientras que la rama motora recurrente puede comprometer la función tenar.",
+      },
+    ],
+  },
+];
+
 const ANATOMY = {
   position: {
     title: "Posición segura de la mano",
@@ -241,7 +345,7 @@ function Intro({ eyebrow, first, emphasis, description, index }) {
   return (
     <div className="intro">
       <div><div className="eyebrow">{eyebrow}<i /></div><h1>{first}<br /><em>{emphasis}</em></h1><p>{description}</p></div>
-      <div className="intro-number"><b>{index}</b><i />04</div>
+      <div className="intro-number"><b>{index}</b><i />05</div>
     </div>
   );
 }
@@ -411,12 +515,112 @@ function AssessmentModule({ attempts, onSave }) {
   );
 }
 
+function CasesModule({ answers, onAnswer }) {
+  const [levelId, setLevelId] = useState(1);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [timerDuration, setTimerDuration] = useState(60);
+  const [secondsLeft, setSecondsLeft] = useState(60);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const level = CASE_LEVELS.find((item) => item.id === levelId);
+  const currentCase = level.cases[questionIndex];
+  const answerKey = `${levelId}-${questionIndex}`;
+  const selectedAnswer = answers[answerKey];
+  const answeredCount = Object.keys(answers).length;
+  const totalCorrect = CASE_LEVELS.reduce((total, item) => total + item.cases.reduce(
+    (score, caseItem, index) => score + (answers[`${item.id}-${index}`] === caseItem.answer ? 1 : 0),
+    0,
+  ), 0);
+  const levelAnswers = level.cases.map((_, index) => answers[`${levelId}-${index}`]);
+  const levelCorrect = levelAnswers.reduce((score, answer, index) => score + (answer === level.cases[index].answer ? 1 : 0), 0);
+  const levelAnswered = levelAnswers.filter((answer) => answer !== undefined).length;
+  const isCorrect = selectedAnswer === currentCase.answer;
+
+  useEffect(() => {
+    setTimerRunning(false);
+    setSecondsLeft(timerDuration);
+  }, [levelId, questionIndex, timerDuration]);
+
+  useEffect(() => {
+    if (!timerRunning) return undefined;
+    const intervalId = window.setInterval(() => {
+      setSecondsLeft((current) => Math.max(0, current - 1));
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [timerRunning]);
+
+  useEffect(() => {
+    if (secondsLeft === 0) setTimerRunning(false);
+  }, [secondsLeft]);
+
+  const chooseLevel = (id) => {
+    setLevelId(id);
+    setQuestionIndex(0);
+  };
+  const formatTime = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+
+  return (
+    <>
+      <Intro index="04" eyebrow="PRÁCTICA GUIADA · MÓDULO 04" first="Casos" emphasis="clínicos." description="Resuelve escenarios por niveles, explora la anatomía implicada y recibe una explicación inmediata basada en el seminario." />
+      <section className="cases-dashboard" aria-label="Progreso general">
+        <div className="cases-dashboard-heading"><div><small>PROGRESO GENERAL</small><b>{totalCorrect} <span>/ 12 correctas</span></b></div><div><small>PREGUNTAS RESPONDIDAS</small><b>{answeredCount} <span>/ 12</span></b></div></div>
+        <div className="cases-progress-track" role="progressbar" aria-label="Casos respondidos" aria-valuemin="0" aria-valuemax="12" aria-valuenow={answeredCount}><i style={{ width: `${answeredCount / 12 * 100}%` }} /></div>
+      </section>
+      <div className="cases-levels" role="tablist" aria-label="Seleccionar nivel">
+        {CASE_LEVELS.map((item) => {
+          const itemAnswered = item.cases.filter((_, index) => answers[`${item.id}-${index}`] !== undefined).length;
+          const itemCorrect = item.cases.reduce((score, caseItem, index) => score + (answers[`${item.id}-${index}`] === caseItem.answer ? 1 : 0), 0);
+          return <button key={item.id} role="tab" aria-selected={levelId === item.id} className={levelId === item.id ? "selected" : ""} onClick={() => chooseLevel(item.id)}>
+            <span className="cases-level-index">0{item.id}</span><span className="cases-level-name">Nivel {item.id}<b>{item.title}</b></span><small>{item.difficulty}</small><strong>{itemCorrect}/{item.cases.length}</strong><i>{itemAnswered === item.cases.length ? "COMPLETADO" : `${itemAnswered}/3`}</i>
+          </button>;
+        })}
+      </div>
+      <section className="case-workspace">
+        <div className="case-main">
+          <div className="case-heading"><div><small>NIVEL {level.id} · {level.title.toUpperCase()}</small><h2>¿Qué harías si un paciente tiene…?</h2></div><span>CASO 0{questionIndex + 1} / 03</span></div>
+          <div className="case-indicators" aria-label="Preguntas del nivel">
+            {level.cases.map((caseItem, index) => {
+              const savedAnswer = answers[`${levelId}-${index}`];
+              return <button key={caseItem.question} className={`${index === questionIndex ? "current " : ""}${savedAnswer !== undefined ? savedAnswer === caseItem.answer ? "correct" : "incorrect" : ""}`} aria-label={`Pregunta ${index + 1}${savedAnswer !== undefined ? savedAnswer === caseItem.answer ? ", correcta" : ", respondida" : ""}`} aria-current={index === questionIndex ? "step" : undefined} onClick={() => setQuestionIndex(index)}>{String(index + 1).padStart(2, "0")}</button>;
+            })}
+          </div>
+          <p className="case-question">{currentCase.question}</p>
+          <div className="case-options" role="group" aria-label="Opciones de respuesta">
+            {currentCase.options.map((option, index) => {
+              const chosen = selectedAnswer === index;
+              const correctOption = index === currentCase.answer;
+              const resultClass = selectedAnswer === undefined ? "" : correctOption ? " right" : chosen ? " wrong" : "";
+              return <button key={option} className={`case-option${chosen ? " chosen" : ""}${resultClass}`} aria-pressed={chosen} onClick={() => onAnswer(answerKey, index)}>
+                <i>{String.fromCharCode(65 + index)}</i><span>{option}</span><b>{selectedAnswer !== undefined && correctOption ? "✓" : chosen && !isCorrect ? "×" : ""}</b>
+              </button>;
+            })}
+          </div>
+          {selectedAnswer !== undefined && <div className={`case-feedback ${isCorrect ? "right" : "wrong"}`} role="status" aria-live="polite">
+            <b>{isCorrect ? "¡Correcto! Así se relaciona la estructura." : "Revisa la relación anatómica."}</b><p>{currentCase.explanation}</p>
+          </div>}
+          {secondsLeft === 0 && <div className="timer-expired" role="status">Se agotó el tiempo de esta pregunta. Puedes seguir estudiando y responder cuando quieras.</div>}
+          <div className="case-navigation"><button onClick={() => setQuestionIndex((index) => Math.max(0, index - 1))} disabled={questionIndex === 0}>← Anterior</button><span>{levelAnswered}/3 respondidas · {levelCorrect}/3 correctas</span><button onClick={() => setQuestionIndex((index) => Math.min(level.cases.length - 1, index + 1))} disabled={questionIndex === level.cases.length - 1}>Siguiente →</button></div>
+        </div>
+        <aside className="case-sidebar">
+          <div className={`case-timer ${secondsLeft <= 10 ? "urgent" : ""}`} aria-live="polite">
+            <small>TEMPORIZADOR · POR PREGUNTA</small><b>{formatTime(secondsLeft)}</b>
+            <label htmlFor="case-timer-duration">Duración</label><select id="case-timer-duration" value={timerDuration} onChange={(event) => setTimerDuration(Number(event.target.value))}><option value="30">30 segundos</option><option value="60">1 minuto</option><option value="90">1 minuto 30</option><option value="120">2 minutos</option></select>
+            <div className="timer-actions"><button onClick={() => setTimerRunning((running) => !running)} disabled={secondsLeft === 0}>{timerRunning ? "Pausar" : secondsLeft === 0 ? "Finalizado" : "Iniciar"}</button><button onClick={() => { setTimerRunning(false); setSecondsLeft(timerDuration); }}>Reiniciar</button></div>
+            <p>{timerRunning ? "El tiempo corre. Puedes pausar o cambiar de pregunta." : "El temporizador no limita tus respuestas."}</p>
+          </div>
+          <div className="level-score"><small>PUNTAJE DEL NIVEL {level.id}</small><b>{levelCorrect}<span> / 3</span></b><div className="cases-progress-track"><i style={{ width: `${levelAnswered / 3 * 100}%` }} /></div><p>{levelAnswered} casos respondidos</p></div>
+          <div className="case-study-note"><span>✦</span><p>El tiempo es solo una guía: al agotarse, la explicación y el caso siguen disponibles para estudiar.</p></div>
+        </aside>
+      </section>
+    </>
+  );
+}
+
 function ResourcesModule() {
   const [saved, setSaved] = useState([]);
   const toggleSaved = (part) => setSaved((current) => current.includes(part) ? current.filter((value) => value !== part) : [...current, part]);
   return (
     <>
-      <Intro index="04" eyebrow="PARA PROFUNDIZAR · MÓDULO 04" first="Seguir el hilo." emphasis="Ir más allá." description="Recursos organizados según el recorrido del seminario. Guarda los que quieras revisar." />
+      <Intro index="05" eyebrow="PARA PROFUNDIZAR · MÓDULO 05" first="Seguir el hilo." emphasis="Ir más allá." description="Recursos organizados según el recorrido del seminario. Guarda los que quieras revisar." />
       <div className="resource-heading"><div><small>LECTURAS Y VIDEO</small><b>Una ruta para repasar</b></div><span>3 RECURSOS <i>·</i> {saved.length} GUARDADOS</span></div>
       <div className="resource-grid">{RESOURCES.map((resource, index) => <article className={`resource-card ${resource.theme}`} key={resource.part}>
         <div className="resource-card-top"><span>{resource.part} <i>—</i> SEMINARIO</span><button onClick={() => toggleSaved(resource.part)} aria-label={saved.includes(resource.part) ? "Quitar de guardados" : "Guardar recurso"}>{saved.includes(resource.part) ? "◆" : "◇"}</button></div>
@@ -435,6 +639,7 @@ export default function App() {
   const [active, setActive] = useState("position");
   const [presenter, setPresenter] = useState(false);
   const [attempts, setAttempts] = useState(readAttempts);
+  const [caseAnswers, setCaseAnswers] = useState({});
   const [pose, setPose] = useState(() => ({
     ...DEFAULT_POSE,
     fingerMcp: { ...DEFAULT_POSE.fingerMcp },
@@ -454,6 +659,7 @@ export default function App() {
       {active === "position" && <PositionModule pose={pose} setPose={setPose} />}
       {active === "anatomy" && <AnatomyModule pose={pose} />}
       {active === "assessment" && <AssessmentModule attempts={attempts} onSave={persistAttempt} />}
+      {active === "cases" && <CasesModule answers={caseAnswers} onAnswer={(key, answer) => setCaseAnswers((current) => ({ ...current, [key]: answer }))} />}
       {active === "resources" && <ResourcesModule />}
     </main>
     <footer className="footer"><span>© SEMINARIO DE ANATOMÍA · GRUPO 8</span><span>APRENDER LA ESTRUCTURA. ENTENDER LA FUNCIÓN.</span><button onClick={() => navigate("position")}>VOLVER AL INICIO ↑</button></footer>
