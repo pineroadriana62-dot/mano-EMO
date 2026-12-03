@@ -1,6 +1,6 @@
-# Correlación estructural y clínica de la mano · Grupo 8
+# ManoLab · Correlación estructural y clínica de la mano
 
-Aplicación educativa interactiva en español sobre la posición de seguridad de la mano, De Quervain y el síndrome del túnel carpiano.
+Aplicación educativa interactiva en español sobre la posición de seguridad de la mano, De Quervain y el síndrome del túnel carpiano, desarrollada para el Grupo 8. Incluye un banco ManoLab de 400 preguntas que se presenta en tandas de diez y prioriza las preguntas no vistas mediante el almacenamiento local del navegador.
 
 ## Requisitos
 

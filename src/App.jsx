@@ -1,4 +1,6 @@
-import React, { lazy, Suspense, useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { allQuestions } from "./data/allQuestions.js";
+import { createNextQuestionRound, initializeQuestionRound, QUESTION_BATCH_SIZE } from "./data/questionRotation.js";
 
 const HandScene = lazy(() => import("./HandScene.jsx"));
 const AnatomyScene = lazy(() => import("./AnatomyScene.jsx"));
@@ -323,15 +325,36 @@ function saveAttempt(attempt) {
   }
 }
 
-function Header({ active, navigate, presenter, setPresenter }) {
+function readDisplayMode() {
+  try {
+    return window.localStorage.getItem("grupo8-mano-display-mode") === "presentacion" ? "presentacion" : "lectura";
+  } catch (error) {
+    console.error("No se pudo leer la preferencia de tema.", error);
+    return "lectura";
+  }
+}
+
+function Header({ active, navigate, presenter, setPresenter, displayMode, setDisplayMode }) {
   return (
     <>
       <header className="topbar">
         <a className="brand" href="#inicio" onClick={(event) => { event.preventDefault(); navigate("position"); }}>
-          <span className="brand-mark">M<small>8</small></span><span className="brand-title">ANATOMÍA<br /><b>EN CONTEXTO</b></span>
+          <img className="brand-logo" src="/manolab-logo.svg" alt="" aria-hidden="true" />
+          <span className="brand-title">ManoLab<br /><b>ANATOMÍA EN CONTEXTO</b></span>
         </a>
         <div className="seminar-label"><i /> SEMINARIO INTERACTIVO <span>/</span> GRUPO 8</div>
-        <button className={`presenter-button ${presenter ? "on" : ""}`} onClick={() => setPresenter(!presenter)}><span>▣</span> {presenter ? "Cerrar secciones" : "Modo expositor"}</button>
+        <div className="header-actions">
+          <button
+            className="theme-toggle"
+            type="button"
+            aria-label={`Cambiar a modo ${displayMode === "lectura" ? "presentación" : "lectura"}`}
+            aria-pressed={displayMode === "presentacion"}
+            onClick={() => setDisplayMode(displayMode === "lectura" ? "presentacion" : "lectura")}
+          >
+            <span aria-hidden="true">◐</span> Modo {displayMode === "lectura" ? "lectura" : "presentación"}
+          </button>
+          <button className={`presenter-button ${presenter ? "on" : ""}`} onClick={() => setPresenter(!presenter)}><span>▣</span> {presenter ? "Cerrar secciones" : "Modo expositor"}</button>
+        </div>
       </header>
       <nav className="tabs" aria-label="Secciones del seminario">
         {TABS.map((tab) => <button key={tab.id} className={active === tab.id ? "tab active" : "tab"} onClick={() => navigate(tab.id)}><span className="tab-icon">{tab.icon}</span><span className="tab-index">{tab.index}</span><span>{tab.label}</span></button>)}
@@ -515,30 +538,121 @@ function AssessmentModule({ attempts, onSave }) {
   );
 }
 
-function CasesModule({ answers, onAnswer }) {
-  const [levelId, setLevelId] = useState(1);
-  const [questionIndex, setQuestionIndex] = useState(0);
-  const [timerDuration, setTimerDuration] = useState(60);
-  const [secondsLeft, setSecondsLeft] = useState(60);
+const ALARM_SOUNDS = [
+  { id: "digital", name: "Doble beep digital" },
+  { id: "classic", name: "Timbre clásico" },
+  { id: "countdown", name: "Pulsos de cuenta regresiva" },
+  { id: "ascending", name: "Alarma ascendente" },
+];
+
+const ALARM_PATTERNS = {
+  digital: [
+    { frequency: 880, duration: 0.13, gap: 0.1 },
+    { frequency: 880, duration: 0.13, gap: 0.24 },
+    { frequency: 880, duration: 0.13, gap: 0.1 },
+    { frequency: 880, duration: 0.13, gap: 0 },
+  ],
+  classic: [
+    { frequency: 660, duration: 0.2, gap: 0.08, waveform: "square" },
+    { frequency: 880, duration: 0.2, gap: 0.22, waveform: "square" },
+    { frequency: 660, duration: 0.2, gap: 0.08, waveform: "square" },
+    { frequency: 880, duration: 0.2, gap: 0, waveform: "square" },
+  ],
+  countdown: Array.from({ length: 6 }, (_, index) => ({
+    frequency: 740 + index * 35,
+    duration: 0.08,
+    gap: index === 5 ? 0 : 0.06,
+  })),
+  ascending: [440, 554, 659, 880].map((frequency, index) => ({
+    frequency,
+    duration: index === 3 ? 0.28 : 0.14,
+    gap: index === 3 ? 0 : 0.025,
+    waveform: "sine",
+  })),
+};
+
+function readAlarmSound() {
+  try {
+    const saved = window.localStorage.getItem("manolab-alarm-sound");
+    return ALARM_SOUNDS.some(({ id }) => id === saved) ? saved : ALARM_SOUNDS[0].id;
+  } catch (error) {
+    console.error("No se pudo leer el sonido de alarma guardado.", error);
+    return ALARM_SOUNDS[0].id;
+  }
+}
+
+function readAlarmMuted() {
+  try {
+    return window.localStorage.getItem("manolab-alarm-muted") === "true";
+  } catch (error) {
+    console.error("No se pudo leer la preferencia de silencio.", error);
+    return false;
+  }
+}
+
+async function getAudioContext(audioContextRef) {
+  const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextConstructor) throw new Error("Este navegador no admite Web Audio API.");
+  if (!audioContextRef.current || audioContextRef.current.state === "closed") {
+    audioContextRef.current = new AudioContextConstructor();
+  }
+  await audioContextRef.current.resume();
+  return audioContextRef.current;
+}
+
+async function playAlarmSound(soundId, audioContextRef) {
+  const context = await getAudioContext(audioContextRef);
+  const pattern = ALARM_PATTERNS[soundId];
+  if (!pattern) throw new Error("El sonido de alarma seleccionado no está disponible.");
+
+  let startAt = context.currentTime + 0.02;
+  pattern.forEach(({ frequency, duration, gap, waveform }) => {
+    const oscillator = context.createOscillator();
+    const volume = context.createGain();
+    oscillator.type = waveform || "square";
+    oscillator.frequency.setValueAtTime(frequency, startAt);
+    volume.gain.setValueAtTime(0.0001, startAt);
+    volume.gain.exponentialRampToValueAtTime(0.11, startAt + 0.015);
+    volume.gain.exponentialRampToValueAtTime(0.0001, startAt + duration);
+    oscillator.connect(volume);
+    volume.connect(context.destination);
+    oscillator.start(startAt);
+    oscillator.stop(startAt + duration);
+    startAt += duration + gap;
+  });
+}
+
+function useTimerChallenge() {
+  const [timerEnabled, setTimerEnabled] = useState(false);
+  const [timerDuration, setTimerDuration] = useState(300);
+  const [secondsLeft, setSecondsLeft] = useState(300);
   const [timerRunning, setTimerRunning] = useState(false);
-  const level = CASE_LEVELS.find((item) => item.id === levelId);
-  const currentCase = level.cases[questionIndex];
-  const answerKey = `${levelId}-${questionIndex}`;
-  const selectedAnswer = answers[answerKey];
-  const answeredCount = Object.keys(answers).length;
-  const totalCorrect = CASE_LEVELS.reduce((total, item) => total + item.cases.reduce(
-    (score, caseItem, index) => score + (answers[`${item.id}-${index}`] === caseItem.answer ? 1 : 0),
-    0,
-  ), 0);
-  const levelAnswers = level.cases.map((_, index) => answers[`${levelId}-${index}`]);
-  const levelCorrect = levelAnswers.reduce((score, answer, index) => score + (answer === level.cases[index].answer ? 1 : 0), 0);
-  const levelAnswered = levelAnswers.filter((answer) => answer !== undefined).length;
-  const isCorrect = selectedAnswer === currentCase.answer;
+  const [timerLocked, setTimerLocked] = useState(false);
+  const [selectedSound, setSelectedSound] = useState(readAlarmSound);
+  const [muted, setMuted] = useState(readAlarmMuted);
+  const [preferenceError, setPreferenceError] = useState("");
+  const [audioError, setAudioError] = useState("");
+  const audioContextRef = useRef(null);
+  const alarmPlayedRef = useRef(false);
 
   useEffect(() => {
-    setTimerRunning(false);
-    setSecondsLeft(timerDuration);
-  }, [levelId, questionIndex, timerDuration]);
+    try {
+      window.localStorage.setItem("manolab-alarm-sound", selectedSound);
+      setPreferenceError("");
+    } catch (error) {
+      console.error("No se pudo guardar el sonido de alarma.", error);
+      setPreferenceError("No se pudo guardar la preferencia de sonido en este dispositivo.");
+    }
+  }, [selectedSound]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("manolab-alarm-muted", String(muted));
+    } catch (error) {
+      console.error("No se pudo guardar la preferencia de silencio.", error);
+      setPreferenceError("No se pudo guardar la preferencia de sonido en este dispositivo.");
+    }
+  }, [muted]);
 
   useEffect(() => {
     if (!timerRunning) return undefined;
@@ -549,18 +663,265 @@ function CasesModule({ answers, onAnswer }) {
   }, [timerRunning]);
 
   useEffect(() => {
-    if (secondsLeft === 0) setTimerRunning(false);
-  }, [secondsLeft]);
+    if (secondsLeft !== 0 || !timerEnabled) return;
+    setTimerRunning(false);
+    setTimerLocked(true);
+    if (alarmPlayedRef.current) return;
+    alarmPlayedRef.current = true;
+    if (!muted) {
+      playAlarmSound(selectedSound, audioContextRef).catch((error) => {
+        console.error("No se pudo reproducir la alarma de fin de tiempo.", error);
+        setAudioError("No se pudo reproducir el sonido. Puedes seguir usando el temporizador.");
+      });
+    }
+  }, [secondsLeft, timerEnabled, muted, selectedSound]);
+
+  useEffect(() => () => {
+    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+      audioContextRef.current.close().catch((error) => {
+        console.error("No se pudo cerrar el contexto de audio.", error);
+      });
+    }
+  }, []);
+
+  const toggleEnabled = (enabled) => {
+    setTimerEnabled(enabled);
+    if (!enabled) setTimerRunning(false);
+  };
+  const changeDuration = (duration) => {
+    setTimerRunning(false);
+    setTimerDuration(duration);
+    setSecondsLeft(duration);
+  };
+  const start = () => {
+    if (!timerEnabled || timerLocked || secondsLeft === 0) return;
+    alarmPlayedRef.current = false;
+    setAudioError("");
+    getAudioContext(audioContextRef).catch((error) => {
+      console.error("No se pudo activar el audio del temporizador.", error);
+      setAudioError("El sonido requiere permiso de audio del navegador; el temporizador seguirá funcionando.");
+    });
+    setTimerRunning(true);
+  };
+  const reset = () => {
+    setTimerRunning(false);
+    setSecondsLeft(timerDuration);
+    setTimerLocked(false);
+    alarmPlayedRef.current = false;
+    setAudioError("");
+  };
+  const preview = (soundId) => {
+    setAudioError("");
+    playAlarmSound(soundId, audioContextRef).catch((error) => {
+      console.error("No se pudo preescuchar el sonido de alarma.", error);
+      setAudioError("No se pudo reproducir el sonido en este navegador.");
+    });
+  };
+  const formatTime = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+
+  return {
+    timerEnabled,
+    timerDuration,
+    secondsLeft,
+    timerRunning,
+    timerLocked,
+    selectedSound,
+    muted,
+    preferenceError,
+    audioError,
+    toggleEnabled,
+    changeDuration,
+    start,
+    setTimerRunning,
+    reset,
+    preview,
+    setSelectedSound,
+    setMuted,
+    formatTime,
+  };
+}
+
+function TimerPanel({ timer, onReset, summary }) {
+  return (
+    <div className={`case-timer ${timer.secondsLeft <= 10 && timer.timerEnabled ? "urgent" : ""}`}>
+      <small>TEMPORIZADOR OPCIONAL · RETO AMISTOSO</small>
+      <b>{timer.formatTime(timer.secondsLeft)}</b>
+      <p className="timer-friendly-copy">Actívalo para comparar qué tan rápido responde el grupo; también pueden jugar sin cronómetro.</p>
+      <label className="timer-toggle">
+        <input type="checkbox" checked={timer.timerEnabled} disabled={timer.timerLocked} onChange={(event) => timer.toggleEnabled(event.target.checked)} />
+        <span>Activar temporizador</span>
+      </label>
+      <label htmlFor="timer-duration">Duración de la ronda</label>
+      <select id="timer-duration" value={timer.timerDuration} disabled={timer.timerRunning || timer.timerLocked} onChange={(event) => timer.changeDuration(Number(event.target.value))}>
+        <option value="30">30 segundos</option>
+        <option value="60">1 minuto</option>
+        <option value="120">2 minutos</option>
+        <option value="300">5 minutos</option>
+        <option value="600">10 minutos</option>
+      </select>
+      <fieldset className="alarm-selector">
+        <legend>Alarma al terminar</legend>
+        {ALARM_SOUNDS.map((sound) => <div className="alarm-option" key={sound.id}>
+          <label><input type="radio" name="manolab-alarm-sound" value={sound.id} checked={timer.selectedSound === sound.id} onChange={() => timer.setSelectedSound(sound.id)} /><span>{sound.name}</span></label>
+          <button type="button" onClick={() => timer.preview(sound.id)}>Escuchar</button>
+        </div>)}
+      </fieldset>
+      <label className="timer-toggle timer-mute">
+        <input type="checkbox" checked={timer.muted} onChange={(event) => timer.setMuted(event.target.checked)} />
+        <span>Silenciar alarma</span>
+      </label>
+      <div className="timer-actions">
+        <button type="button" disabled={!timer.timerEnabled || timer.timerLocked} onClick={() => timer.timerRunning ? timer.setTimerRunning(false) : timer.start()}>{timer.timerRunning ? "Pausar" : timer.timerLocked ? "Tiempo agotado" : "Iniciar reto"}</button>
+        <button type="button" onClick={onReset}>Reiniciar ronda</button>
+      </div>
+      {!timer.timerEnabled && <p>Temporizador apagado: responde a tu ritmo.</p>}
+      {timer.timerRunning && <p>El reloj avanza durante toda la ronda.</p>}
+      {timer.timerLocked && <div className="timer-expired" role="alert"><b>Tiempo agotado.</b> {summary} Pulsa «Reiniciar ronda» para volver a intentarlo.</div>}
+      {timer.preferenceError && <p className="timer-error" role="alert">{timer.preferenceError}</p>}
+      {timer.audioError && <p className="timer-error" role="alert">{timer.audioError}</p>}
+    </div>
+  );
+}
+
+function QuestionBankModule({ answers, onAnswer, onClearAnswers, timer }) {
+  const [round, setRound] = useState(() => initializeQuestionRound(allQuestions));
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [roundNotice, setRoundNotice] = useState("");
+  const currentQuestion = round.questions[questionIndex];
+  const answerKey = `bank-${currentQuestion.id}`;
+  const selectedAnswer = answers[answerKey];
+  const answeredCount = round.questions.filter(({ id }) => answers[`bank-${id}`] !== undefined).length;
+  const correctCount = round.questions.reduce(
+    (total, question) => total + (answers[`bank-${question.id}`] === question.correctAnswer ? 1 : 0),
+    0,
+  );
+  const isCorrect = selectedAnswer === currentQuestion.correctAnswer;
+
+  const startNewRound = () => {
+    const nextRound = createNextQuestionRound(allQuestions, round.seenIds);
+    onClearAnswers(nextRound.questions.map(({ id }) => `bank-${id}`));
+    setRound(nextRound);
+    setQuestionIndex(0);
+    timer.reset();
+    setRoundNotice(nextRound.cycleRestarted
+      ? "Ya recorriste las 400 preguntas. Comienza un nuevo ciclo."
+      : "Tanda nueva lista con preguntas que aún no habías visto.");
+  };
+  const resetRound = () => {
+    onClearAnswers(round.questions.map(({ id }) => `bank-${id}`));
+    setQuestionIndex(0);
+    timer.reset();
+    setRoundNotice("Ronda reiniciada: vuelve a responder cuando quieras.");
+  };
+  const difficulty = ["Básico", "Intermedio", "Avanzado", "Experto"][currentQuestion.level - 1];
+
+  return (
+    <>
+      <section className="cases-dashboard" aria-label="Progreso del banco ManoLab">
+        <div className="cases-dashboard-heading">
+          <div><small>PREGUNTAS ÚNICAS RECORRIDAS</small><b>{round.seenIds.length} <span>/ 400</span></b></div>
+          <div><small>RESULTADO DE ESTA TANDA</small><b>{correctCount} <span>/ {QUESTION_BATCH_SIZE} correctas</span></b></div>
+        </div>
+        <div className="cases-progress-track" role="progressbar" aria-label="Preguntas únicas recorridas" aria-valuemin="0" aria-valuemax="400" aria-valuenow={round.seenIds.length}><i style={{ width: `${round.seenIds.length / allQuestions.length * 100}%` }} /></div>
+      </section>
+      <div className="bank-toolbar">
+        <div><span className="bank-kicker">BANCO MANOLAB</span><span className="bank-count">{answeredCount} de {QUESTION_BATCH_SIZE} respondidas</span></div>
+        <button className="bank-new-round" type="button" disabled={timer.timerLocked} onClick={startNewRound}>Nueva tanda <span aria-hidden="true">↻</span></button>
+      </div>
+      {roundNotice && <p className="bank-round-notice" role="status">{roundNotice}</p>}
+      {round.storageError && <p className="save-error" role="alert">{round.storageError}</p>}
+      <section className="case-workspace">
+        <div className="case-main">
+          <div className="case-heading">
+            <div><small>NIVEL {currentQuestion.level} · {difficulty.toUpperCase()} · {currentQuestion.topic.toUpperCase()}</small><h2>Relaciona estructura y función</h2></div>
+            <span>PREGUNTA {String(questionIndex + 1).padStart(2, "0")} / {QUESTION_BATCH_SIZE}</span>
+          </div>
+          <div className="case-indicators" aria-label="Preguntas de esta tanda">
+            {round.questions.map((question, index) => {
+              const savedAnswer = answers[`bank-${question.id}`];
+              return <button
+                key={question.id}
+                type="button"
+                className={`${index === questionIndex ? "current " : ""}${savedAnswer !== undefined ? savedAnswer === question.correctAnswer ? "correct" : "incorrect" : ""}`}
+                aria-label={`Pregunta ${index + 1}${savedAnswer !== undefined ? savedAnswer === question.correctAnswer ? ", correcta" : ", respondida" : ""}`}
+                aria-current={index === questionIndex ? "step" : undefined}
+                disabled={timer.timerLocked}
+                onClick={() => setQuestionIndex(index)}
+              >{String(index + 1).padStart(2, "0")}</button>;
+            })}
+          </div>
+          <p className="case-question">{currentQuestion.question}</p>
+          <div className="case-options" role="group" aria-label="Opciones de respuesta">
+            {currentQuestion.options.map((option, index) => {
+              const chosen = selectedAnswer === index;
+              const correctOption = index === currentQuestion.correctAnswer;
+              const resultClass = selectedAnswer === undefined ? "" : correctOption ? " right" : chosen ? " wrong" : "";
+              return <button key={option} type="button" disabled={timer.timerLocked} className={`case-option${chosen ? " chosen" : ""}${resultClass}`} aria-pressed={chosen} onClick={() => onAnswer(answerKey, index)}>
+                <i>{String.fromCharCode(65 + index)}</i><span>{option}</span><b>{selectedAnswer !== undefined && correctOption ? "✓" : chosen && !isCorrect ? "×" : ""}</b>
+              </button>;
+            })}
+          </div>
+          {selectedAnswer !== undefined && <div className={`case-feedback ${isCorrect ? "right" : "wrong"}`} role="status" aria-live="polite">
+            <b>{isCorrect ? "¡Correcto! Así se relaciona la estructura." : "Revisa la relación anatómica."}</b><p>{currentQuestion.explanation}</p>
+          </div>}
+          <div className="case-navigation">
+            <button type="button" onClick={() => setQuestionIndex((index) => Math.max(0, index - 1))} disabled={questionIndex === 0 || timer.timerLocked}>← Anterior</button>
+            <span>{answeredCount}/{QUESTION_BATCH_SIZE} respondidas · {correctCount}/{QUESTION_BATCH_SIZE} correctas</span>
+            <button type="button" onClick={() => setQuestionIndex((index) => Math.min(round.questions.length - 1, index + 1))} disabled={questionIndex === round.questions.length - 1 || timer.timerLocked}>Siguiente →</button>
+          </div>
+        </div>
+        <aside className="case-sidebar">
+          <TimerPanel timer={timer} onReset={resetRound} summary={`${answeredCount} de ${QUESTION_BATCH_SIZE} respondidas y ${correctCount} correctas.`} />
+          <div className="level-score"><small>AVANCE DE LA TANDA</small><b>{answeredCount}<span> / {QUESTION_BATCH_SIZE}</span></b><div className="cases-progress-track"><i style={{ width: `${answeredCount / QUESTION_BATCH_SIZE * 100}%` }} /></div><p>{round.seenIds.length} preguntas únicas recorridas</p></div>
+          <div className="case-study-note"><span>✦</span><p>Cada pregunta incluye una explicación breve. Las preguntas nuevas tienen prioridad hasta recorrer las 400.</p></div>
+        </aside>
+      </section>
+    </>
+  );
+}
+
+function CasesModule({ answers, onAnswer, onClearAnswers }) {
+  const [practiceMode, setPracticeMode] = useState("bank");
+  const [levelId, setLevelId] = useState(1);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const timer = useTimerChallenge();
+  const level = CASE_LEVELS.find((item) => item.id === levelId);
+  const currentCase = level.cases[questionIndex];
+  const answerKey = `${levelId}-${questionIndex}`;
+  const selectedAnswer = answers[answerKey];
+  const answeredCount = CASE_LEVELS.reduce(
+    (total, item) => total + item.cases.filter((_, index) => answers[`${item.id}-${index}`] !== undefined).length,
+    0,
+  );
+  const totalCorrect = CASE_LEVELS.reduce((total, item) => total + item.cases.reduce(
+    (score, caseItem, index) => score + (answers[`${item.id}-${index}`] === caseItem.answer ? 1 : 0),
+    0,
+  ), 0);
+  const levelAnswers = level.cases.map((_, index) => answers[`${levelId}-${index}`]);
+  const levelCorrect = levelAnswers.reduce((score, answer, index) => score + (answer === level.cases[index].answer ? 1 : 0), 0);
+  const levelAnswered = levelAnswers.filter((answer) => answer !== undefined).length;
+  const isCorrect = selectedAnswer === currentCase.answer;
 
   const chooseLevel = (id) => {
     setLevelId(id);
     setQuestionIndex(0);
   };
-  const formatTime = (seconds) => `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+  const resetLegacyRound = () => {
+    const answerKeys = CASE_LEVELS.flatMap((item) => item.cases.map((_, index) => `${item.id}-${index}`));
+    onClearAnswers(answerKeys);
+    setLevelId(1);
+    setQuestionIndex(0);
+    timer.reset();
+  };
 
   return (
     <>
       <Intro index="04" eyebrow="PRÁCTICA GUIADA · MÓDULO 04" first="Casos" emphasis="clínicos." description="Resuelve escenarios por niveles, explora la anatomía implicada y recibe una explicación inmediata basada en el seminario." />
+      <div className="practice-mode-switch" role="tablist" aria-label="Tipo de práctica">
+        <button type="button" role="tab" aria-selected={practiceMode === "bank"} className={practiceMode === "bank" ? "selected" : ""} disabled={timer.timerLocked} onClick={() => { timer.reset(); setPracticeMode("bank"); }}>Banco ManoLab · 400</button>
+        <button type="button" role="tab" aria-selected={practiceMode === "seminar"} className={practiceMode === "seminar" ? "selected" : ""} disabled={timer.timerLocked} onClick={() => { timer.reset(); setPracticeMode("seminar"); }}>Casos del seminario · 12</button>
+      </div>
+      {practiceMode === "bank" ? <QuestionBankModule answers={answers} onAnswer={onAnswer} onClearAnswers={onClearAnswers} timer={timer} /> : <>
       <section className="cases-dashboard" aria-label="Progreso general">
         <div className="cases-dashboard-heading"><div><small>PROGRESO GENERAL</small><b>{totalCorrect} <span>/ 12 correctas</span></b></div><div><small>PREGUNTAS RESPONDIDAS</small><b>{answeredCount} <span>/ 12</span></b></div></div>
         <div className="cases-progress-track" role="progressbar" aria-label="Casos respondidos" aria-valuemin="0" aria-valuemax="12" aria-valuenow={answeredCount}><i style={{ width: `${answeredCount / 12 * 100}%` }} /></div>
@@ -569,7 +930,7 @@ function CasesModule({ answers, onAnswer }) {
         {CASE_LEVELS.map((item) => {
           const itemAnswered = item.cases.filter((_, index) => answers[`${item.id}-${index}`] !== undefined).length;
           const itemCorrect = item.cases.reduce((score, caseItem, index) => score + (answers[`${item.id}-${index}`] === caseItem.answer ? 1 : 0), 0);
-          return <button key={item.id} role="tab" aria-selected={levelId === item.id} className={levelId === item.id ? "selected" : ""} onClick={() => chooseLevel(item.id)}>
+          return <button key={item.id} type="button" role="tab" aria-selected={levelId === item.id} className={levelId === item.id ? "selected" : ""} disabled={timer.timerLocked} onClick={() => chooseLevel(item.id)}>
             <span className="cases-level-index">0{item.id}</span><span className="cases-level-name">Nivel {item.id}<b>{item.title}</b></span><small>{item.difficulty}</small><strong>{itemCorrect}/{item.cases.length}</strong><i>{itemAnswered === item.cases.length ? "COMPLETADO" : `${itemAnswered}/3`}</i>
           </button>;
         })}
@@ -580,7 +941,7 @@ function CasesModule({ answers, onAnswer }) {
           <div className="case-indicators" aria-label="Preguntas del nivel">
             {level.cases.map((caseItem, index) => {
               const savedAnswer = answers[`${levelId}-${index}`];
-              return <button key={caseItem.question} className={`${index === questionIndex ? "current " : ""}${savedAnswer !== undefined ? savedAnswer === caseItem.answer ? "correct" : "incorrect" : ""}`} aria-label={`Pregunta ${index + 1}${savedAnswer !== undefined ? savedAnswer === caseItem.answer ? ", correcta" : ", respondida" : ""}`} aria-current={index === questionIndex ? "step" : undefined} onClick={() => setQuestionIndex(index)}>{String(index + 1).padStart(2, "0")}</button>;
+              return <button key={caseItem.question} type="button" className={`${index === questionIndex ? "current " : ""}${savedAnswer !== undefined ? savedAnswer === caseItem.answer ? "correct" : "incorrect" : ""}`} aria-label={`Pregunta ${index + 1}${savedAnswer !== undefined ? savedAnswer === caseItem.answer ? ", correcta" : ", respondida" : ""}`} aria-current={index === questionIndex ? "step" : undefined} disabled={timer.timerLocked} onClick={() => setQuestionIndex(index)}>{String(index + 1).padStart(2, "0")}</button>;
             })}
           </div>
           <p className="case-question">{currentCase.question}</p>
@@ -589,7 +950,7 @@ function CasesModule({ answers, onAnswer }) {
               const chosen = selectedAnswer === index;
               const correctOption = index === currentCase.answer;
               const resultClass = selectedAnswer === undefined ? "" : correctOption ? " right" : chosen ? " wrong" : "";
-              return <button key={option} className={`case-option${chosen ? " chosen" : ""}${resultClass}`} aria-pressed={chosen} onClick={() => onAnswer(answerKey, index)}>
+              return <button key={option} disabled={timer.timerLocked} className={`case-option${chosen ? " chosen" : ""}${resultClass}`} aria-pressed={chosen} onClick={() => onAnswer(answerKey, index)}>
                 <i>{String.fromCharCode(65 + index)}</i><span>{option}</span><b>{selectedAnswer !== undefined && correctOption ? "✓" : chosen && !isCorrect ? "×" : ""}</b>
               </button>;
             })}
@@ -597,20 +958,15 @@ function CasesModule({ answers, onAnswer }) {
           {selectedAnswer !== undefined && <div className={`case-feedback ${isCorrect ? "right" : "wrong"}`} role="status" aria-live="polite">
             <b>{isCorrect ? "¡Correcto! Así se relaciona la estructura." : "Revisa la relación anatómica."}</b><p>{currentCase.explanation}</p>
           </div>}
-          {secondsLeft === 0 && <div className="timer-expired" role="status">Se agotó el tiempo de esta pregunta. Puedes seguir estudiando y responder cuando quieras.</div>}
-          <div className="case-navigation"><button onClick={() => setQuestionIndex((index) => Math.max(0, index - 1))} disabled={questionIndex === 0}>← Anterior</button><span>{levelAnswered}/3 respondidas · {levelCorrect}/3 correctas</span><button onClick={() => setQuestionIndex((index) => Math.min(level.cases.length - 1, index + 1))} disabled={questionIndex === level.cases.length - 1}>Siguiente →</button></div>
+          <div className="case-navigation"><button type="button" onClick={() => setQuestionIndex((index) => Math.max(0, index - 1))} disabled={questionIndex === 0 || timer.timerLocked}>← Anterior</button><span>{levelAnswered}/3 respondidas · {levelCorrect}/3 correctas</span><button type="button" onClick={() => setQuestionIndex((index) => Math.min(level.cases.length - 1, index + 1))} disabled={questionIndex === level.cases.length - 1 || timer.timerLocked}>Siguiente →</button></div>
         </div>
         <aside className="case-sidebar">
-          <div className={`case-timer ${secondsLeft <= 10 ? "urgent" : ""}`} aria-live="polite">
-            <small>TEMPORIZADOR · POR PREGUNTA</small><b>{formatTime(secondsLeft)}</b>
-            <label htmlFor="case-timer-duration">Duración</label><select id="case-timer-duration" value={timerDuration} onChange={(event) => setTimerDuration(Number(event.target.value))}><option value="30">30 segundos</option><option value="60">1 minuto</option><option value="90">1 minuto 30</option><option value="120">2 minutos</option></select>
-            <div className="timer-actions"><button onClick={() => setTimerRunning((running) => !running)} disabled={secondsLeft === 0}>{timerRunning ? "Pausar" : secondsLeft === 0 ? "Finalizado" : "Iniciar"}</button><button onClick={() => { setTimerRunning(false); setSecondsLeft(timerDuration); }}>Reiniciar</button></div>
-            <p>{timerRunning ? "El tiempo corre. Puedes pausar o cambiar de pregunta." : "El temporizador no limita tus respuestas."}</p>
-          </div>
+          <TimerPanel timer={timer} onReset={resetLegacyRound} summary={`${answeredCount} de 12 respondidas y ${totalCorrect} correctas.`} />
           <div className="level-score"><small>PUNTAJE DEL NIVEL {level.id}</small><b>{levelCorrect}<span> / 3</span></b><div className="cases-progress-track"><i style={{ width: `${levelAnswered / 3 * 100}%` }} /></div><p>{levelAnswered} casos respondidos</p></div>
-          <div className="case-study-note"><span>✦</span><p>El tiempo es solo una guía: al agotarse, la explicación y el caso siguen disponibles para estudiar.</p></div>
+          <div className="case-study-note"><span>✦</span><p>Al terminar el tiempo se bloquean todas las respuestas hasta reiniciar la ronda.</p></div>
         </aside>
       </section>
+      </>}
     </>
   );
 }
@@ -638,6 +994,10 @@ function ResourcesModule() {
 export default function App() {
   const [active, setActive] = useState("position");
   const [presenter, setPresenter] = useState(false);
+  const [displayMode, setDisplayMode] = useState(readDisplayMode);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+  const progressTrackRef = useRef(null);
+  const progressFillRef = useRef(null);
   const [attempts, setAttempts] = useState(readAttempts);
   const [caseAnswers, setCaseAnswers] = useState({});
   const [pose, setPose] = useState(() => ({
@@ -645,23 +1005,66 @@ export default function App() {
     fingerMcp: { ...DEFAULT_POSE.fingerMcp },
     fingerIf: { ...DEFAULT_POSE.fingerIf },
   }));
+  const sectionIndex = Math.max(0, TABS.findIndex((item) => item.id === active));
   const navigate = (id) => { setActive(id); setPresenter(false); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("grupo8-mano-display-mode", displayMode);
+    } catch (error) {
+      console.error("No se pudo guardar la preferencia de tema.", error);
+    }
+  }, [displayMode]);
+  useEffect(() => {
+    const updateScrollProgress = () => {
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      const scrollRatio = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 0;
+      const progress = ((sectionIndex + scrollRatio) / TABS.length) * 100;
+      if (progressFillRef.current) progressFillRef.current.style.transform = `scaleX(${progress / 100})`;
+      if (progressTrackRef.current) progressTrackRef.current.setAttribute("aria-valuenow", progress.toFixed(0));
+      const shouldShowBackToTop = window.scrollY > 320;
+      setShowBackToTop((isVisible) => (isVisible === shouldShowBackToTop ? isVisible : shouldShowBackToTop));
+    };
+    updateScrollProgress();
+    window.addEventListener("scroll", updateScrollProgress, { passive: true });
+    window.addEventListener("resize", updateScrollProgress);
+    return () => {
+      window.removeEventListener("scroll", updateScrollProgress);
+      window.removeEventListener("resize", updateScrollProgress);
+    };
+  }, [sectionIndex]);
   const persistAttempt = (attempt) => {
     const updated = saveAttempt(attempt);
     setAttempts(updated);
     return updated;
   };
+  const clearCaseAnswers = (keys) => setCaseAnswers((current) => {
+    const updated = { ...current };
+    keys.forEach((key) => { delete updated[key]; });
+    return updated;
+  });
   const tab = TABS.find((item) => item.id === active);
-  return <div className="app-shell">
-    <Header active={active} navigate={navigate} presenter={presenter} setPresenter={setPresenter} />
+  return <div className="app-shell" data-theme={displayMode}>
+    <div
+      className="reading-progress"
+      ref={progressTrackRef}
+      role="progressbar"
+      aria-label="Progreso del seminario"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="0"
+    >
+      <span ref={progressFillRef} />
+    </div>
+    <Header active={active} navigate={navigate} presenter={presenter} setPresenter={setPresenter} displayMode={displayMode} setDisplayMode={setDisplayMode} />
     <main className="main-content" key={active}>
       <div className="mobile-location"><span>{tab.index}</span> / {tab.label}</div>
       {active === "position" && <PositionModule pose={pose} setPose={setPose} />}
       {active === "anatomy" && <AnatomyModule pose={pose} />}
       {active === "assessment" && <AssessmentModule attempts={attempts} onSave={persistAttempt} />}
-      {active === "cases" && <CasesModule answers={caseAnswers} onAnswer={(key, answer) => setCaseAnswers((current) => ({ ...current, [key]: answer }))} />}
+      {active === "cases" && <CasesModule answers={caseAnswers} onAnswer={(key, answer) => setCaseAnswers((current) => ({ ...current, [key]: answer }))} onClearAnswers={clearCaseAnswers} />}
       {active === "resources" && <ResourcesModule />}
     </main>
     <footer className="footer"><span>© SEMINARIO DE ANATOMÍA · GRUPO 8</span><span>APRENDER LA ESTRUCTURA. ENTENDER LA FUNCIÓN.</span><button onClick={() => navigate("position")}>VOLVER AL INICIO ↑</button></footer>
+    {showBackToTop && <button className="back-to-top" type="button" onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}><span aria-hidden="true">↑</span> Subir</button>}
   </div>;
 }
